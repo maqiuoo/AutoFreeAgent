@@ -1,0 +1,185 @@
+import io
+import json
+import os
+import sys
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from autofreeagent.config import Settings
+from autofreeagent import admin
+from autofreeagent.preflight import probe_proxy_models, run_preflight
+
+
+def configure_valid_env(monkeypatch, tmp_path):
+    reviewed = datetime.now(UTC).isoformat()
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token-not-a-real-credential")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "123456789")
+    monkeypatch.setenv("LITELLM_PROXY_URL", "http://127.0.0.1:4000/v1")
+    monkeypatch.setenv("LITELLM_PROXY_API_KEY", "unit-test-proxy-key")
+    monkeypatch.setenv(
+        "LITELLM_RESOURCES",
+        json.dumps(
+            [
+                {
+                    "source": "local-reviewed",
+                    "model": "local-model",
+                    "provider_domain": "provider.example.test",
+                    "training_policy": "no_training",
+                    "policy_verified": True,
+                    "terms_url": "https://provider.example.test/terms",
+                    "privacy_url": "https://provider.example.test/privacy",
+                    "pricing_status": "verified_free",
+                    "pricing_verified": True,
+                    "policy_reviewer": "unit-test",
+                    "terms_reviewed_at": reviewed,
+                    "privacy_reviewed_at": reviewed,
+                    "policy_evidence": "no_training_and_retention",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setenv(
+        "AUTO_FREE_AGENT_STATE_DB", str(tmp_path / "state" / "state.sqlite3")
+    )
+    monkeypatch.setenv("AUTO_FREE_AGENT_TASK_ROOT", str(tmp_path / "tasks"))
+
+
+def test_preflight_validates_config_without_printing_secrets(monkeypatch, tmp_path):
+    configure_valid_env(monkeypatch, tmp_path)
+    output = io.StringIO()
+
+    status = run_preflight(output=output)
+    rendered = output.getvalue()
+
+    assert status == 0
+    assert "PASS Configuration" in rendered
+    assert "PASS Model policy" in rendered
+    assert "secret values withheld" in rendered
+    assert "test-token-not-a-real-credential" not in rendered
+    assert "unit-test-proxy-key" not in rendered
+    assert (tmp_path / "state").is_dir()
+    assert (tmp_path / "tasks").is_dir()
+
+
+def test_admin_preflight_loads_explicit_protected_env_file(
+    monkeypatch, tmp_path, capsys
+):
+    configure_valid_env(monkeypatch, tmp_path)
+    keys = (
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_ALLOWED_USER_IDS",
+        "LITELLM_PROXY_URL",
+        "LITELLM_PROXY_API_KEY",
+        "LITELLM_RESOURCES",
+        "AUTO_FREE_AGENT_STATE_DB",
+        "AUTO_FREE_AGENT_TASK_ROOT",
+    )
+    env_file = tmp_path / "bot.env"
+    env_lines = []
+    for key in keys:
+        value = os.environ[key]
+        if key == "LITELLM_RESOURCES":
+            value = "'" + value + "'"
+        env_lines.append(f"{key}={value}")
+    env_file.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+    monkeypatch.setenv("LITELLM_PROXY_API_KEY", "wrong-inherited-value")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["autofreeagent-admin", "preflight", "--env-file", str(env_file)],
+    )
+
+    with pytest.raises(SystemExit) as exited:
+        admin.main()
+
+    captured = capsys.readouterr()
+    assert exited.value.code == 0, captured.err
+    rendered = captured.out
+    assert "PASS Configuration" in rendered
+    assert "wrong-inherited-value" not in rendered
+
+
+def test_preflight_blocks_missing_required_settings_without_echoing_values(
+    monkeypatch,
+):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "do-not-echo-this-value")
+    output = io.StringIO()
+
+    status = run_preflight(output=output)
+
+    assert status == 1
+    assert "TELEGRAM_BOT_TOKEN must be set" in output.getvalue()
+    assert "do-not-echo-this-value" not in output.getvalue()
+
+
+def test_preflight_blocks_resources_without_a_verified_policy(monkeypatch, tmp_path):
+    configure_valid_env(monkeypatch, tmp_path)
+    monkeypatch.setenv(
+        "LITELLM_RESOURCES",
+        '[{"source":"unknown","model":"unknown-model"}]',
+    )
+    output = io.StringIO()
+
+    status = run_preflight(output=output)
+
+    assert status == 1
+    assert "no resource has a current reviewed no-training policy" in output.getvalue()
+
+
+def test_preflight_rejects_sample_secret_placeholders(monkeypatch, tmp_path):
+    configure_valid_env(monkeypatch, tmp_path)
+    monkeypatch.setenv(
+        "TELEGRAM_BOT_TOKEN", "replace-with-your-telegram-bot-token"
+    )
+    output = io.StringIO()
+
+    status = run_preflight(output=output)
+
+    assert status == 1
+    assert "BLOCKED Telegram token: sample placeholder is still configured" in output.getvalue()
+    assert "replace-with-your-telegram-bot-token" not in output.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_optional_proxy_probe_uses_auth_and_never_renders_response_body(
+    monkeypatch, tmp_path
+):
+    configure_valid_env(monkeypatch, tmp_path)
+    settings = Settings.from_env()
+    requests = []
+
+    async def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"id": "local-model"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        ok, message = await probe_proxy_models(settings, client=client)
+
+    assert ok
+    assert "1 entries" in message
+    assert str(requests[0].url) == "http://127.0.0.1:4000/v1/models"
+    assert requests[0].headers["Authorization"] == "Bearer unit-test-proxy-key"
+
+    async def wrong_aliases(_request):
+        return httpx.Response(200, json={"data": [{"id": "different-model"}]})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(wrong_aliases)
+    ) as client:
+        ok, message = await probe_proxy_models(settings, client=client)
+
+    assert not ok
+    assert "missing 1 configured alias" in message
+
+    async def denied(_request):
+        return httpx.Response(401, text="the response contains sensitive details")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(denied)) as client:
+        ok, message = await probe_proxy_models(settings, client=client)
+
+    assert not ok
+    assert "HTTP 401" in message
+    assert "sensitive details" not in message

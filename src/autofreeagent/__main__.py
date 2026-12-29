@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from autofreeagent.api_catalog import ApiCatalog
 from autofreeagent.approvals import ApprovalLedger
 from autofreeagent.bot import build_application
-from autofreeagent.config import Settings
+from autofreeagent.config import ConfigurationError, Settings
 from autofreeagent.data_policy import DataRouter, ProviderPolicy
 from autofreeagent.model_client import LiteLLMProxyClient
 from autofreeagent.rate_limit import TokenBucket
@@ -29,7 +29,10 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    settings = Settings.from_env()
+    try:
+        settings = Settings.from_env()
+    except ConfigurationError as exc:
+        raise SystemExit(f"Configuration error: {exc}") from None
     run_bot(settings)
 
 

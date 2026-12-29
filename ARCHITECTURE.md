@@ -38,7 +38,7 @@ Local operator / Telegram commands
 | `api_catalog.py` | Store/review locally imported candidate metadata and approved provider domains. | Fetch URLs, sign up, solve CAPTCHA, or create keys. |
 | `vault.py`, `credential_store.py` | Fernet-protected L0–L2 fields, Windows DPAPI/Linux Secret Service L3 storage, exact-domain tool placeholders, consent and output redaction. | Plaintext fallback, model-context L3 reads, or logging credential values. |
 | `reports.py` | Durable interval schedule and local aggregate-only report snapshots. | Send reports to Telegram or include prompt/task contents. |
-| `admin.py` | Local offline maintenance with hidden vault input. | Accept secrets as CLI arguments or perform network registration. |
+| `admin.py`, `preflight.py` | Local offline maintenance with hidden vault input and redacted readiness checks. The optional proxy check makes only an authenticated `GET /models` request. | Accept secrets as CLI arguments, print secret values, or perform model completions during preflight. |
 
 ## Persistent state
 
@@ -46,7 +46,7 @@ The configured SQLite database contains separate tables for resource usage, appr
 
 L0–L2 field values use Fernet and require `PERSONAL_VAULT_KEY`. L3 credentials use Windows DPAPI for the current Windows user or the active Linux Secret Service keyring via `secret-tool`; absent services and unsupported platforms fail explicitly and never trigger plaintext or Fernet credential fallback. Linux SQLite stores an opaque random keyring reference, not the credential itself. Re-enter credentials when moving to a different OS credential backend. The report database stores aggregate counters only. A database backup without the Fernet key cannot decrypt ordinary vault fields; DPAPI ciphertext cannot be moved to another Windows account, and Linux references require the original keyring.
 
-The GitHub Actions CI matrix exercises Python 3.11–3.14 on Ubuntu and Windows. It runs pytest, bytecode compilation, and local CLI smoke checks without credentials or network calls; Docker daemon and media integration are intentionally outside that matrix.
+The GitHub Actions CI matrix exercises Python 3.11–3.14 on Ubuntu and Windows. It runs pytest (including a mocked environment-to-resource-pool runtime smoke test), bytecode compilation, and local CLI smoke checks without credentials or network calls; Docker daemon and media integration are intentionally outside that matrix.
 
 ## Safe extension checklist
 

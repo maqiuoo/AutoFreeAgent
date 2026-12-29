@@ -6,6 +6,17 @@ import pytest
 from autofreeagent import __main__ as application
 
 
+def test_bot_entrypoint_reports_missing_configuration_without_traceback(
+    monkeypatch,
+):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+
+    with pytest.raises(SystemExit) as exited:
+        application.main()
+
+    assert exited.value.code == "Configuration error: TELEGRAM_BOT_TOKEN must be set"
+
+
 @pytest.mark.asyncio
 async def test_shutdown_handlers_set_the_event_and_restore_platform_handlers(monkeypatch):
     installed = {}

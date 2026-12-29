@@ -27,12 +27,26 @@ from autofreeagent.research import (
 from autofreeagent.skills import SkillLibrary
 from autofreeagent.usage_store import UsageStore
 from autofreeagent.vault import PersonalVault, VaultError
+from autofreeagent.preflight import run_preflight
 
 
 def main() -> None:
     load_dotenv()
     parser = _build_parser()
     args = parser.parse_args()
+    if args.command == "preflight":
+        if args.env_file:
+            env_file = Path(args.env_file)
+            if not env_file.is_file():
+                print("BLOCKED Environment file: configured file was not found", file=sys.stderr)
+                raise SystemExit(2)
+            load_dotenv(env_file, override=True)
+        raise SystemExit(
+            run_preflight(
+                probe_proxy=args.probe_proxy,
+                check_docker=args.check_docker,
+            )
+        )
     database_path = os.getenv(
         "AUTO_FREE_AGENT_STATE_DB", "data/resource_usage.sqlite3"
     )
@@ -135,6 +149,23 @@ def _build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("weekly-report", help="print local aggregate metrics for the last week")
     commands.add_parser("weekly-report-latest", help="print the latest persisted local report")
+    preflight = commands.add_parser(
+        "preflight", help="validate configuration and local runtime prerequisites"
+    )
+    preflight.add_argument(
+        "--probe-proxy",
+        action="store_true",
+        help="send authenticated GET /models to the configured proxy",
+    )
+    preflight.add_argument(
+        "--check-docker",
+        action="store_true",
+        help="check the local Docker daemon and sandbox image",
+    )
+    preflight.add_argument(
+        "--env-file",
+        help="load a local dotenv file for readiness checks",
+    )
     return parser
 
 

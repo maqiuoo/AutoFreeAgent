@@ -10,12 +10,13 @@ Follow the Windows or Linux setup in `README.md`. Python 3.11–3.14 is exercise
 python -m pytest
 python -m compileall -q src tests
 python -m autofreeagent.admin --help
+python -m autofreeagent.admin preflight
 git diff --check
 ```
 
 The project currently configures no separate linter or static type checker; CI runs the existing pytest suite, bytecode compilation, and CLI smoke check on both operating systems. Do not claim linter/type-check results unless such tooling is added and run.
 
-Tests must use mocks or temporary local resources. Do not call Telegram, LiteLLM/provider URLs, candidate URLs or any other real service from the test suite.
+Tests must use mocks or temporary local resources. `tests/test_runtime_smoke.py` exercises environment parsing, policy routing, the OpenAI-compatible client, and usage persistence through an in-process mock transport. Do not call Telegram, LiteLLM/provider URLs, candidate URLs or any other real service from the test suite.
 
 ## Change expectations
 
