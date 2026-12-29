@@ -1,0 +1,17 @@
+model_list:
+  - model_name: pool-source-a
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/PROVIDER_A_API_KEY
+      api_base: os.environ/PROVIDER_A_BASE_URL
+  - model_name: pool-source-b
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/PROVIDER_B_API_KEY
+      api_base: os.environ/PROVIDER_B_BASE_URL
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+litellm_settings:
+  set_verbose: false
