@@ -69,6 +69,29 @@ Only follow this section if you intentionally want cloud routing. Set `MODEL_BAC
 
 If running your own Proxy, copy `proxy.env.example` to `proxy.env` locally and replace the placeholders. Do not copy upstream keys into `.env`; configure the matching gateway master key plus provider-specific keys only in `proxy.env`.
 
+### Local Groq acceptance audit
+
+The repository includes a reusable no-secret template at `config/groq-service-audit.template.json` and a local SQLite command:
+
+```text
+python -m autofreeagent.admin groq-audit-record config/groq-service-audit.template.json
+python -m autofreeagent.admin groq-audit-list
+```
+
+The template records user-attested acceptance of Groq's supplied policy sources only. It is deployment-local, should not be committed after editing, and is not independent legal approval or a global no-training/no-retention policy. The record explicitly leaves ZDR status unknown, warns that reliability/suspected-abuse logs may retain inputs/outputs temporarily for up to 30 days, and requires current Console verification of free-tier quotas, region, model availability, prices and billing. The example `gpt-oss-20b` prices are informational only: input $0.17/M and output $0.36/M from the supplied official model page; they are not proof of your account price or that use remains free.
+
+Unknown or unverified Groq pricing/policy remains blocked or requires the existing approval gate. The template alone does not permit routing or paid use. Do not enable Groq model routing until the provider policy and free-tier conditions are verified in the user's own account and current Console.
+
+Preflight reports only secret presence:
+
+```text
+python -m autofreeagent.admin preflight
+python -m autofreeagent.admin preflight --groq-env-file proxy.env --probe-groq
+python -m autofreeagent.admin preflight --env-file .env --probe-telegram-live
+```
+
+These probes do not print secret values. `--probe-groq` sends only one harmless connectivity prompt and requires `GROQ_API_KEY`; it does not inspect a free-tier balance or promise live price/region availability. `--probe-telegram-live` calls Telegram `getMe`; set `TELEGRAM_TEST_CHAT_ID` only if you additionally authorize sending the exact harmless message “Telegram connectivity test succeeded.” Both live probes are local operator actions and never run in CI.
+
 For sandbox operations only, build the local image after Docker is installed:
 
 ```text

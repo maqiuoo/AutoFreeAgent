@@ -32,6 +32,10 @@ from autofreeagent.provider_discovery import (
     DiscoveryError,
     discover_zero_price_candidates,
 )
+from autofreeagent.service_audit import (
+    ServiceAuditStore,
+    read_audit_json,
+)
 
 
 def main() -> None:
@@ -45,10 +49,18 @@ def main() -> None:
                 print("BLOCKED Environment file: configured file was not found", file=sys.stderr)
                 raise SystemExit(2)
             load_dotenv(env_file, override=True)
+        if getattr(args, "groq_env_file", None):
+            groq_env_file = Path(args.groq_env_file)
+            if not groq_env_file.is_file():
+                print("BLOCKED Groq environment file: configured file was not found", file=sys.stderr)
+                raise SystemExit(2)
+            load_dotenv(groq_env_file, override=True)
         raise SystemExit(
             run_preflight(
                 probe_proxy=args.probe_proxy,
                 check_docker=args.check_docker,
+                probe_groq=args.probe_groq,
+                probe_telegram_live=args.probe_telegram_live,
             )
         )
     if args.command == "discover-free":
@@ -75,6 +87,39 @@ def main() -> None:
     database_path = os.getenv(
         "AUTO_FREE_AGENT_STATE_DB", "data/resource_usage.sqlite3"
     )
+    if args.command == "groq-audit-record":
+        audit_store = ServiceAuditStore(database_path)
+        try:
+            audit = read_audit_json(args.json_file)
+            audit_id = audit_store.record(audit)
+            print(f"Recorded local Groq audit: {audit_id}")
+            raise SystemExit(0)
+        finally:
+            audit_store.close()
+    if args.command == "groq-audit-list":
+        audit_store = ServiceAuditStore(database_path)
+        try:
+            records = audit_store.list_records(provider_id="groq")
+            if not records:
+                print("No local Groq audit records.")
+            else:
+                print(
+                    "\n".join(
+                        (
+                            f"{row['audit_id']} | account={row['account_tier']} "
+                            f"| attested={bool(row['user_attested_read_acceptance'])} "
+                            f"| date={row['attestation_date']} | ZDR={row['zdr_status']} "
+                            f"| retention={row['retention_risk']} "
+                            f"| price={row['price_status']} "
+                            f"| region={row['region_status']} "
+                            f"| model availability={row['model_availability_status']}"
+                        )
+                        for row in records
+                    )
+                )
+            raise SystemExit(0)
+        finally:
+            audit_store.close()
     try:
         result = _dispatch(args, database_path)
     except (ValueError, KeyError, PermissionError, ApprovalError) as exc:
@@ -107,6 +152,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     candidate_approve.add_argument("candidate_id")
     candidate_approve.add_argument("--approval-id")
+    groq_record = commands.add_parser(
+        "groq-audit-record",
+        help="record a local, per-deployment Groq user-acceptance audit",
+    )
+    groq_record.add_argument("json_file")
+    commands.add_parser(
+        "groq-audit-list",
+        help="list local Groq service audits without printing secrets",
+    )
 
     skill_add = commands.add_parser("skill-add", help="create a versioned local skill")
     skill_add.add_argument("name")
@@ -194,6 +248,20 @@ def _build_parser() -> argparse.ArgumentParser:
     preflight.add_argument(
         "--env-file",
         help="load a local dotenv file for readiness checks",
+    )
+    preflight.add_argument(
+        "--groq-env-file",
+        help="load a local Groq environment file only for secret-presence and optional probes",
+    )
+    preflight.add_argument(
+        "--probe-groq",
+        action="store_true",
+        help="send a single harmless Groq connectivity prompt using GROQ_API_KEY",
+    )
+    preflight.add_argument(
+        "--probe-telegram-live",
+        action="store_true",
+        help="call Telegram getMe and optionally send a harmless test message",
     )
     return parser
 

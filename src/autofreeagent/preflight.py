@@ -46,6 +46,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-file",
         help="load this local dotenv file (for example a protected systemd bot.env)",
     )
+    parser.add_argument(
+        "--groq-env-file",
+        help="load a local protected dotenv file containing optional Groq credentials",
+    )
+    parser.add_argument(
+        "--probe-groq",
+        action="store_true",
+        help="send one harmless Groq connectivity prompt using GROQ_API_KEY",
+    )
+    parser.add_argument(
+        "--probe-telegram-live",
+        action="store_true",
+        help="call Telegram getMe and optionally send a harmless message to TELEGRAM_TEST_CHAT_ID",
+    )
     return parser
 
 
@@ -53,6 +67,8 @@ def run_preflight(
     *,
     probe_proxy: bool = False,
     check_docker: bool = False,
+    probe_groq: bool = False,
+    probe_telegram_live: bool = False,
     output: TextIO | None = None,
 ) -> int:
     if output is None:
@@ -87,6 +103,29 @@ def run_preflight(
                 "Model backend",
                 "PASS",
                 "local Ollama selected; no cloud Proxy/API key is configured",
+            )
+        )
+
+    telegram_present = bool(os.getenv("TELEGRAM_BOT_TOKEN", "").strip())
+    allowlist_present = bool(os.getenv("TELEGRAM_ALLOWED_USER_IDS", "").strip())
+    groq_present = bool(os.getenv("GROQ_API_KEY", "").strip())
+    checks.append(
+        Check(
+            "Secret presence",
+            "PASS",
+            (
+                f"Telegram token={'present' if telegram_present else 'missing'}; "
+                f"Telegram allowlist={'present' if allowlist_present else 'missing'}; "
+                f"Groq key={'present' if groq_present else 'missing'}; values withheld"
+            ),
+        )
+    )
+    if groq_present:
+        checks.append(
+            Check(
+                "Groq audit",
+                "INFO",
+                "Groq key is present, but no key-backed routing is enabled by presence alone",
             )
         )
 
@@ -135,6 +174,14 @@ def run_preflight(
         checks.append(
             Check("Model pricing", "PASS", "eligible resources are attested as verified free")
         )
+
+    if probe_groq:
+        groq_ok, detail = asyncio.run(probe_groq_api())
+        checks.append(Check("Groq API", "PASS" if groq_ok else "BLOCKED", detail))
+
+    if probe_telegram_live:
+        telegram_ok, detail = asyncio.run(probe_telegram_live_api())
+        checks.append(Check("Telegram live", "PASS" if telegram_ok else "BLOCKED", detail))
 
     if settings.model_backend == "ollama":
         ollama_ok, detail = asyncio.run(probe_ollama(settings))
@@ -241,6 +288,124 @@ async def probe_proxy_models(
             f"proxy model list is missing {len(missing)} configured alias(es)"
         )
     return True, f"authenticated model-list request succeeded ({len(payload['data'])} entries)"
+
+
+async def probe_groq_api(
+    client: httpx.AsyncClient | None = None,
+) -> tuple[bool, str]:
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return False, "Groq key is missing; no live request was sent"
+    model = os.getenv("GROQ_MODEL", "gpt-oss-20b").strip()
+    if not model or any(character.isspace() for character in model):
+        return False, "GROQ_MODEL is invalid; no live request was sent"
+    endpoint = "https://api.groq.com/openai/v1/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": "Reply with exactly: Groq connectivity test succeeded.",
+            }
+        ],
+        "max_tokens": 16,
+        "temperature": 0,
+    }
+    try:
+        if client is None:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as http_client:
+                response = await http_client.post(
+                    endpoint,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=payload,
+                )
+        else:
+            response = await client.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
+            )
+    except httpx.HTTPError:
+        return False, "Groq request failed at transport; no response body or key was exposed"
+    if response.status_code != 200:
+        return False, f"Groq returned HTTP {response.status_code}; response body withheld"
+    try:
+        result = response.json()
+        content = result["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return False, "Groq returned an unsupported response; response body withheld"
+    if not isinstance(content, str) or not content.strip():
+        return False, "Groq returned an empty response"
+    return True, "Groq API returned a successful harmless connectivity response"
+
+
+async def probe_telegram_live_api(
+    client: httpx.AsyncClient | None = None,
+) -> tuple[bool, str]:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        return False, "Telegram bot token is missing; no live request was sent"
+    chat_id = os.getenv("TELEGRAM_TEST_CHAT_ID", "").strip()
+    base = f"https://api.telegram.org/bot{token}"
+    try:
+        if client is None:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as http_client:
+                get_me = await http_client.get(f"{base}/getMe")
+                if get_me.status_code != 200:
+                    return False, f"Telegram getMe returned HTTP {get_me.status_code}; response withheld"
+                try:
+                    get_me_payload = get_me.json()
+                except ValueError:
+                    return False, "Telegram getMe returned invalid JSON; response withheld"
+                if not isinstance(get_me_payload, dict) or get_me_payload.get("ok") is not True:
+                    return False, "Telegram getMe returned a non-success result"
+                if chat_id:
+                    sent = await http_client.post(
+                        f"{base}/sendMessage",
+                        json={
+                            "chat_id": chat_id,
+                            "text": "Telegram connectivity test succeeded.",
+                        },
+                    )
+                    if sent.status_code != 200:
+                        return False, f"Telegram sendMessage returned HTTP {sent.status_code}; response withheld"
+                    try:
+                        sent_payload = sent.json()
+                    except ValueError:
+                        return False, "Telegram sendMessage returned invalid JSON; response withheld"
+                    if not isinstance(sent_payload, dict) or sent_payload.get("ok") is not True:
+                        return False, "Telegram sendMessage returned a non-success result"
+                    return True, "Telegram getMe succeeded and a harmless test message was sent"
+        else:
+            get_me = await client.get(f"{base}/getMe")
+            if get_me.status_code != 200:
+                return False, f"Telegram getMe returned HTTP {get_me.status_code}; response withheld"
+            try:
+                get_me_payload = get_me.json()
+            except ValueError:
+                return False, "Telegram getMe returned invalid JSON; response withheld"
+            if not isinstance(get_me_payload, dict) or get_me_payload.get("ok") is not True:
+                return False, "Telegram getMe returned a non-success result"
+            if chat_id:
+                sent = await client.post(
+                    f"{base}/sendMessage",
+                    json={
+                        "chat_id": chat_id,
+                        "text": "Telegram connectivity test succeeded.",
+                    },
+                )
+                if sent.status_code != 200:
+                    return False, f"Telegram sendMessage returned HTTP {sent.status_code}; response withheld"
+                try:
+                    sent_payload = sent.json()
+                except ValueError:
+                    return False, "Telegram sendMessage returned invalid JSON; response withheld"
+                if not isinstance(sent_payload, dict) or sent_payload.get("ok") is not True:
+                    return False, "Telegram sendMessage returned a non-success result"
+                return True, "Telegram getMe succeeded and a harmless test message was sent"
+    except httpx.HTTPError:
+        return False, "Telegram request failed at transport; no token or response body was exposed"
+    return True, "Telegram getMe succeeded; no test message sent because TELEGRAM_TEST_CHAT_ID was not set"
 
 
 def _writable_path_check(label: str, raw_path: str) -> Check:
@@ -353,10 +518,24 @@ def main() -> None:
 
     load_dotenv()
     args = build_parser().parse_args()
+    if args.groq_env_file:
+        env_file = Path(args.groq_env_file)
+        if not env_file.is_file():
+            print("BLOCKED Groq environment file: configured file was not found", file=sys.stdout)
+            raise SystemExit(2)
+        load_dotenv(env_file, override=True)
+    if args.env_file:
+        env_file = Path(args.env_file)
+        if not env_file.is_file():
+            print("BLOCKED Environment file: configured file was not found", file=sys.stdout)
+            raise SystemExit(2)
+        load_dotenv(env_file, override=True)
     raise SystemExit(
         run_preflight(
             probe_proxy=args.probe_proxy,
             check_docker=args.check_docker,
+            probe_groq=args.probe_groq,
+            probe_telegram_live=args.probe_telegram_live,
         )
     )
 

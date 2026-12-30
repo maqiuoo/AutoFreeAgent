@@ -9,7 +9,13 @@ import pytest
 
 from autofreeagent.config import Settings
 from autofreeagent import admin
-from autofreeagent.preflight import probe_ollama, probe_proxy_models, run_preflight
+from autofreeagent.preflight import (
+    probe_groq_api,
+    probe_ollama,
+    probe_proxy_models,
+    probe_telegram_live_api,
+    run_preflight,
+)
 
 
 def configure_valid_env(monkeypatch, tmp_path):
@@ -241,3 +247,57 @@ async def test_optional_proxy_probe_uses_auth_and_never_renders_response_body(
     assert not ok
     assert "HTTP 401" in message
     assert "sensitive details" not in message
+
+
+@pytest.mark.asyncio
+async def test_groq_probe_requires_key_and_never_prints_response(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    ok, message = await probe_groq_api()
+    assert not ok
+    assert "missing" in message
+
+    monkeypatch.setenv("GROQ_API_KEY", "unit-test-groq-key")
+    monkeypatch.setenv("GROQ_MODEL", "gpt-oss-20b")
+    requests = []
+
+    async def respond(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Groq connectivity test succeeded."}}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        ok, message = await probe_groq_api(client)
+
+    assert ok
+    assert "successful harmless" in message
+    assert str(requests[0].url) == "https://api.groq.com/openai/v1/chat/completions"
+    assert requests[0].headers["Authorization"] == "Bearer unit-test-groq-key"
+    assert "unit-test-groq-key" not in message
+
+
+@pytest.mark.asyncio
+async def test_telegram_live_probe_missing_key_and_mock_send(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    ok, message = await probe_telegram_live_api()
+    assert not ok
+    assert "missing" in message
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "unit-test-bot-token")
+    monkeypatch.setenv("TELEGRAM_TEST_CHAT_ID", "123456789")
+    requests = []
+
+    async def respond(request):
+        requests.append(request)
+        if request.url.path.endswith("/getMe"):
+            return httpx.Response(200, json={"ok": True, "result": {"id": 1}})
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 2}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        ok, message = await probe_telegram_live_api(client)
+
+    assert ok
+    assert "harmless test message" in message
+    assert any("unit-test-bot-token" in str(request.url) for request in requests)
+    assert "unit-test-bot-token" not in message
