@@ -7,6 +7,7 @@ from autofreeagent.config import ConfigurationError, Settings
 
 
 def set_valid_environment(monkeypatch):
+    monkeypatch.setenv("MODEL_BACKEND", "litellm")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-telegram-token")
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "12345, 67890,12345")
     monkeypatch.setenv("LITELLM_PROXY_API_KEY", "test-proxy-key")
@@ -29,6 +30,50 @@ def test_settings_parse_and_normalize_environment(monkeypatch):
     assert settings.resources[1].model_alias == "stage1-b"
     assert settings.failure_threshold == 2
     assert settings.circuit_cooldown_seconds == 60
+
+
+def test_ollama_is_default_and_needs_no_cloud_proxy_credentials(monkeypatch):
+    monkeypatch.delenv("MODEL_BACKEND", raising=False)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "12345")
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma3:1b")
+    monkeypatch.delenv("LITELLM_PROXY_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_RESOURCES", raising=False)
+
+    settings = Settings.from_env()
+
+    assert settings.model_backend == "ollama"
+    assert settings.litellm_proxy_api_key == ""
+    assert settings.resources[0].local
+    assert settings.resources[0].model_alias == "gemma3:1b"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://ollama.example/v1",
+        "http://192.168.1.5:11434/v1",
+        "http://127.0.0.1:not-a-port/v1",
+    ],
+)
+def test_ollama_endpoint_must_be_loopback(monkeypatch, url):
+    monkeypatch.setenv("MODEL_BACKEND", "ollama")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "12345")
+    monkeypatch.setenv("OLLAMA_BASE_URL", url)
+
+    with pytest.raises(ConfigurationError, match="loopback"):
+        Settings.from_env()
+
+
+def test_ollama_cloud_model_names_are_rejected(monkeypatch):
+    monkeypatch.setenv("MODEL_BACKEND", "ollama")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "12345")
+    monkeypatch.setenv("OLLAMA_MODEL", "example-model:cloud")
+
+    with pytest.raises(ConfigurationError, match="OLLAMA_MODEL"):
+        Settings.from_env()
 
 
 def test_verified_provider_requires_recent_policy_attestation(monkeypatch):

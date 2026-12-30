@@ -98,6 +98,48 @@ async def test_resource_pool_blocks_unknown_data_policy_and_never_routes_l3(tmp_
 
 
 @pytest.mark.asyncio
+async def test_discovered_candidate_without_policy_evidence_cannot_be_routed(tmp_path):
+    approvals = ApprovalLedger(str(tmp_path / "discovery.sqlite3"))
+    store = UsageStore(str(tmp_path / "discovery.sqlite3"))
+    proxy = RecordingProxy()
+    discovered = ModelResource(
+        "directory-candidate",
+        "listed-free-alias",
+        training_policy="unknown",
+        policy_verified=False,
+        pricing_status="unknown",
+        pricing_verified=False,
+    )
+    router = DataRouter(
+        approvals,
+        {
+            "directory-candidate": ProviderPolicy(
+                provider_id="directory-candidate",
+                domain="openrouter.ai",
+                training_policy="unknown",
+                verified=False,
+                pricing_status="unknown",
+            )
+        },
+    )
+    pool = ResourcePool(
+        [discovered],
+        proxy,
+        store,
+        failure_threshold=2,
+        circuit_cooldown_seconds=30,
+        data_router=router,
+    )
+
+    with pytest.raises(ModelServiceError, match="verified no-training"):
+        await pool.complete("do not send this prompt")
+
+    assert proxy.calls == []
+    approvals.close()
+    store.close()
+
+
+@pytest.mark.asyncio
 async def test_unknown_price_requires_confirmation_and_l2_uses_combined_gate(tmp_path):
     database = str(tmp_path / "state.sqlite3")
     approvals = ApprovalLedger(database)

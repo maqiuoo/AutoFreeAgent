@@ -1,6 +1,6 @@
 # AutoFreeAgent — local-first Telegram agent core
 
-The project keeps the Stage 0/1 Telegram allowlist and LiteLLM Proxy routing, and adds bounded local task operations, a versioned skills/research ledger, an encrypted local vault, approval gates, asyncio scheduling, and an offline API-candidate catalog. Components are separated so future contributors can add adapters without giving model output unrestricted host access.
+The project has an allowlisted Telegram bot, local Ollama inference by default, optional LiteLLM cloud routing, and bounded local task operations, a versioned skills/research ledger, an encrypted local vault, approval gates, asyncio scheduling, and an API-candidate catalog.
 
 ## What works now
 
@@ -10,13 +10,13 @@ The project keeps the Stage 0/1 Telegram allowlist and LiteLLM Proxy routing, an
 - **Stage 3:** pluggable search adapters combine a bounded local text corpus with saved skill history; results retain per-source citations and adapter failures. Research is recorded as append-only skill versions with source references, query hashes, reuse history, 👍/👎 feedback, approval-gated optimization proposals, and `/undo`. A saved query is reused unless explicitly refreshed. An opt-in `HttpJsonSearchAdapter` supports a reviewed HTTPS JSON endpoint, but it is not wired into the bot or CLI. Direct use requires a current no-training policy, verified-free pricing, public-classified query, and a one-use approval for each send; redirects are disabled and response bodies are bounded.
 - **Stage 4:** ordinary vault fields use Fernet and require `PERSONAL_VAULT_KEY`. L3 credentials use Windows current-user DPAPI or Linux Secret Service; absent platform services fail explicitly, with no plaintext/Fernet fallback. Fields are fetched only when referenced by `{{vault:field.name}}` in an approved tool invocation. L2 plus external-send confirmation is bound to the exact argument-template hash and domain. L3 values are substituted only in memory for the adapter call; returned adapter output/errors are redacted. No external credential adapter is enabled by default.
 - **Stage 5:** task concurrency defaults to 3 and is configurable; tasks have separate workspaces, bounded steps/time, cancellation, a GUI-task mutual exclusion lock, per-resource async token buckets, and research deduplication backed by saved research references. Task status/owner/step counts persist. Task plans and result bodies are intentionally not stored; on restart queued/running/approval-waiting tasks are marked cancelled and never resumed. Completed result bodies are memory-only.
-- **Stage 6 local core:** API candidates require HTTPS endpoints, same-provider terms/privacy references, a recent explicit reviewer attestation, and one-use approval before manual setup; unknown policy is excluded. Key-required candidates move to manual registration; no account creation, CAPTCHA handling, external discovery, or real API calls are performed. Aggregate-only weekly reports are generated locally on the configured interval while the bot runs and stored in SQLite; `/weekly_report` generates a current local snapshot. Reports are not sent automatically.
+- **Stage 6 local core:** API candidates require HTTPS endpoints, same-provider terms/privacy references, a recent explicit reviewer attestation, and one-use approval before manual setup; unknown policy is excluded. Key-required candidates move to manual registration; no account creation, CAPTCHA handling, or key harvesting is performed. The opt-in `discover-free` command reads only the official OpenRouter public model directory and lists zero-listed-price entries as unverified, unroutable candidates. Aggregate-only weekly reports are generated locally on the configured interval while the bot runs and stored in SQLite; `/weekly_report` generates a current local snapshot. Reports are not sent automatically.
 
-**This is a runnable single-user application after local setup, not a fully hosted autonomous-agent deployment.** Its Telegram poller, LiteLLM client, policy router and task/safety core are wired together. A local mock end-to-end test exercises configuration through resource routing and usage accounting. Live Telegram/provider traffic, Docker task execution and ffmpeg media conversion still require the operator's own credentials/services and host; no real service credentials are included. Live web/API discovery, browser/GUI automation, arbitrary shell commands, a configured external credential adapter, automatic Telegram report delivery, and post-Stage-6 features remain unimplemented. The app fails closed instead of substituting unsafe host behavior.
+**The default model path is local Ollama and requires no cloud model API key or LiteLLM Proxy.** The Telegram poller, local OpenAI-compatible Ollama client, policy router and task/safety core are wired together. Tests mock model calls; they do not contact Telegram or a real model provider. A live Telegram bot and installed local Ollama model still require operator setup. The app fails closed instead of silently switching to an unreviewed service.
 
 ## Windows and Linux setup
 
-Use Python 3.11–3.14. Docker with Linux containers enabled is optional for bot chat and required only for sandbox tasks (Docker Desktop on Windows, Docker Engine on Linux). The test suite and CLI do not need Docker or real credentials. From the repository root:
+Use Python 3.11–3.14. Docker with Linux containers enabled is optional for bot chat and required only for sandbox tasks. Install Ollama from [ollama.com/download](https://ollama.com/download), start its local server/app, and download a model once. The sample uses `gemma3:1b`; hardware and model requirements vary.
 
 **Windows PowerShell**
 
@@ -26,7 +26,7 @@ py -3.11 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 Copy-Item .env.example .env
-Copy-Item proxy.env.example proxy.env
+ollama pull gemma3:1b
 ```
 
 **Linux (bash)**
@@ -37,9 +37,37 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 cp .env.example .env
-cp proxy.env.example proxy.env
-chmod 600 .env proxy.env
+chmod 600 .env
+ollama pull gemma3:1b
 ```
+
+Edit only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_USER_IDS` in `.env` for default local inference. Create the bot with BotFather and keep its token private; get your numeric Telegram user ID from a trusted method. `OLLAMA_MODEL` must name a locally installed non-cloud model; model names tagged `cloud` are rejected. You do not need `proxy.env`, `LITELLM_PROXY_API_KEY`, `LITELLM_MASTER_KEY`, or an upstream model API key. Pulling a model contacts Ollama's model registry; inference with a local model uses the loopback server. Check readiness and start:
+
+```text
+python -m autofreeagent.admin preflight
+python -m autofreeagent
+```
+
+In PowerShell, if venv activation is restricted, use `.\.venv\Scripts\python.exe` instead of `python`. On Linux use the activated venv's `python`. Preflight contacts only the loopback Ollama server in local mode. If it says the model is missing, run `ollama pull <OLLAMA_MODEL>` and ensure the Ollama app/server is running on `127.0.0.1:11434`.
+
+### What the keys mean
+
+- `TELEGRAM_BOT_TOKEN` authenticates the bot to Telegram; it is not an AI model key.
+- `TELEGRAM_ALLOWED_USER_IDS` is the numeric allowlist; it is not a credential.
+- With `MODEL_BACKEND=ollama`, a locally installed non-cloud model uses loopback; no cloud model API key or Proxy is used. This avoids cloud model API usage charges, not hardware/electricity or Telegram costs. `OLLAMA_MODEL` selects an installed model.
+- LiteLLM Proxy is an optional routing gateway, not a model or a source of free usage. Only in `MODEL_BACKEND=litellm` mode does `LITELLM_PROXY_API_KEY` authenticate the bot to that gateway. For a self-hosted Proxy it matches `LITELLM_MASTER_KEY` in `proxy.env`; upstream provider keys there authenticate the Proxy to cloud services. You must personally choose/register with a provider and supply its key.
+
+### Discovering cloud free-tier candidates
+
+`python -m autofreeagent.admin discover-free` reads only the official OpenRouter public model directory and lists entries whose current directory price fields are both zero. This is **discovery, not verification or activation**. OpenRouter may require an account/API key; pricing, limits, regions, availability, upstream terms and training/retention policies can change or vary. The command sends no prompt, creates no account, gets no key, does not bypass CAPTCHA, and never enables a result for model routing.
+
+Do not route personal, internal or sensitive content to a listed candidate based on its zero price. Before opting into cloud, personally review current terms, privacy/retention/training policy, quotas, regions and actual pricing, register yourself if required, and configure credentials locally. Missing evidence leaves candidates unroutable. No automatic no-key cloud provider is certified by this project; a free listing does not guarantee lasting price or availability.
+
+### Optional cloud LiteLLM Proxy
+
+Only follow this section if you intentionally want cloud routing. Set `MODEL_BACKEND=litellm`, configure a reachable Proxy URL, matching bot-side Proxy key, and `LITELLM_RESOURCES` with aliases from the Proxy YAML. Review each provider and configure its current policy attestation. Keep upstream keys in local `proxy.env` only when running your own Proxy. That sample file is a template, not a model subscription.
+
+If running your own Proxy, copy `proxy.env.example` to `proxy.env` locally and replace the placeholders. Do not copy upstream keys into `.env`; configure the matching gateway master key plus provider-specific keys only in `proxy.env`.
 
 For sandbox operations only, build the local image after Docker is installed:
 
@@ -47,9 +75,9 @@ For sandbox operations only, build the local image after Docker is installed:
 docker build -f sandbox/Dockerfile -t autofreeagent-sandbox:local .
 ```
 
-Edit `.env` and `proxy.env` locally in a trusted editor. Put the Telegram token, numeric allowlist, proxy URL/key and reviewed resource policy metadata in `.env`; put `LITELLM_MASTER_KEY` and upstream provider keys only in `proxy.env`. The proxy master key and bot proxy API key must match. Never paste secrets into chat, pass them as command-line arguments, commit either local env file, or add credentials to CI. On Windows, keep the files in an account-protected NTFS folder. On Linux, retain mode `0600`. The sample resource entries are deliberately unverified and block model calls; configure a provider you chose, review its current terms/privacy/pricing yourself, and set its LiteLLM model alias and fresh policy attestation in `.env` before relying on model responses. Do not mark policy or pricing verified based only on the example.
+The default `.env.example` selects local Ollama. `proxy.env` is only needed if you deliberately set `MODEL_BACKEND=litellm` and run your own LiteLLM Proxy. Never paste secrets into chat, pass them as command-line arguments, commit local env files, or add credentials to CI. On Windows, keep them in an account-protected NTFS folder; on Linux, retain mode `0600`.
 
-Each `LITELLM_RESOURCES` model value must match a `model_name` in the LiteLLM YAML. If you have one configured model, remove the unused second resource from the JSON array. For each provider, only attest `policy_verified: true` and `training_policy: "no_training"` after your own current terms/privacy review; include same-provider HTTPS terms and privacy URLs, your reviewer label, timezone-aware review dates no older than a year, and `policy_evidence: "no_training_and_retention"`. To enable zero-cost routing, also verify the actual pricing and then set `pricing_status: "verified_free"` and `pricing_verified: true`; otherwise runtime requires per-use approval. The sample uses fake `.example` hosts and unknown policies and is not production-ready.
+Each cloud `LITELLM_RESOURCES` model value must match a `model_name` in the LiteLLM YAML. For each provider, attest `policy_verified: true` and `training_policy: "no_training"` only after reviewing current terms/privacy; include same-provider HTTPS links, reviewer, timezone-aware review dates no older than a year, and `policy_evidence: "no_training_and_retention"`. Set `pricing_verified=true` and `pricing_status="verified_free"` only after independently checking actual pricing. Directory discoveries do not provide these attestations.
 
 Run the same offline smoke checks on either platform:
 
@@ -61,11 +89,11 @@ python -m autofreeagent.admin weekly-report
 python -m autofreeagent.admin preflight
 ```
 
-The weekly report command creates/uses the local SQLite state file. `preflight` validates required environment fields, policy readiness and local writable paths without printing secrets or contacting Telegram/provider services. It exits nonzero when configuration is invalid or all models are policy-blocked. After starting the local proxy, `preflight --probe-proxy` optionally makes an authenticated `GET /models` request to the configured proxy only; it does not request a completion. `preflight --check-docker` checks the local Docker daemon and image. Docker-backed tasks require the built image and a running Docker daemon; if either is missing, the task returns an explicit error and never runs on the host. The Docker worker runs as the invoking UID/GID on Linux so its task workspace remains writable; it remains a fixed non-root UID on Windows.
+The weekly report command creates/uses the local SQLite state file. `preflight` validates required settings, local paths and policy without printing secrets. In default Ollama mode it probes only loopback and confirms the configured model is installed. `preflight --probe-proxy` in cloud mode makes an authenticated `GET /models` to the configured Proxy only; it never sends a completion. `preflight --check-docker` checks the local Docker daemon and image. Docker tasks fail closed if Docker is unavailable and never fall back to host execution.
 
-Generate a random local proxy key without putting it into shell history, for example `python -c "import secrets; print(secrets.token_urlsafe(48))"`, then place it locally in both env files. A `policy_verified: true` model resource must include its actual provider host, HTTPS terms/privacy URLs on that host, `training_policy: "no_training"`, reviewer, recent timezone-aware terms/privacy review dates (within one year), and `policy_evidence: "no_training_and_retention"`. Set `pricing_verified` only after independently checking the provider's actual pricing. These are operator attestations, not automatic legal verification. Upstream API keys belong only in `proxy.env` for the separate LiteLLM Proxy process.
+Only for self-hosted LiteLLM, create a strong random gateway key locally and set it as `LITELLM_PROXY_API_KEY` in `.env` and `LITELLM_MASTER_KEY` in `proxy.env`. They are matching gateway credentials, not model API keys. Provider-specific keys belong only in `proxy.env`.
 
-Install LiteLLM in a separate environment so its dependencies and upstream keys stay separate from the bot:
+Install LiteLLM in a separate environment only if you chose cloud mode, so its dependencies and upstream keys stay separate from the bot:
 
 **Windows PowerShell**
 
@@ -94,7 +122,7 @@ On Linux, use the activated bot environment's `python -m autofreeagent`. If Powe
 
 ### Linux systemd deployment
 
-The sample units are in `deploy/systemd/`. They run the bot and proxy under separate restricted accounts, bind LiteLLM to `127.0.0.1`, use root-owned group-restricted environment files, and store bot state under `/var/lib/autofreeagent`. This keeps the upstream provider keys unreadable to the bot account. Adapt paths for your host; do not put real env files in the repository. Example outline from a Debian/Ubuntu-like host:
+The sample units in `deploy/systemd/` are for optional self-hosted LiteLLM cloud mode, not needed for local Ollama. They run the bot and proxy under separate restricted accounts, bind LiteLLM to `127.0.0.1`, and keep upstream keys unreadable to the bot account. Use them only after setting `MODEL_BACKEND=litellm` and configuring a provider yourself. The sample env files contain placeholders. Adapt paths for your host; do not put real env files in the repository. Example outline from a Debian/Ubuntu-like host:
 
 ```bash
 sudo useradd --system --home-dir /var/lib/autofreeagent --create-home --shell /usr/sbin/nologin autofreeagent
@@ -117,7 +145,7 @@ sudoedit /etc/autofreeagent/proxy.env
 sudo systemctl daemon-reload
 ```
 
-Before starting services, replace all placeholders and policy metadata in both env files, update the LiteLLM YAML model IDs/endpoints for your chosen provider, and set `AUTO_FREE_AGENT_STATE_DB=/var/lib/autofreeagent/state.sqlite3` and `AUTO_FREE_AGENT_TASK_ROOT=/var/lib/autofreeagent/tasks` in `bot.env`. The systemd units themselves do not include secrets. Start and check the local proxy, then validate the protected bot configuration as its service account:
+Before starting services, set `MODEL_BACKEND=litellm`, replace all placeholders and policy metadata in both env files, update the LiteLLM YAML model IDs/endpoints for your chosen provider, and set `AUTO_FREE_AGENT_STATE_DB=/var/lib/autofreeagent/state.sqlite3` and `AUTO_FREE_AGENT_TASK_ROOT=/var/lib/autofreeagent/tasks` in `bot.env`. The systemd units themselves do not include secrets. Start and check the local proxy, then validate the protected bot configuration as its service account:
 
 ```bash
 sudo systemctl enable --now autofreeagent-litellm

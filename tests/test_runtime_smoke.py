@@ -15,6 +15,7 @@ from autofreeagent.usage_store import UsageStore
 @pytest.mark.asyncio
 async def test_environment_to_mock_proxy_runtime_smoke(monkeypatch, tmp_path):
     reviewed = datetime.now(UTC).isoformat()
+    monkeypatch.setenv("MODEL_BACKEND", "litellm")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token-not-a-real-credential")
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "123456789")
     monkeypatch.setenv("LITELLM_PROXY_URL", "http://127.0.0.1:4000/v1")
@@ -107,5 +108,71 @@ async def test_environment_to_mock_proxy_runtime_smoke(monkeypatch, tmp_path):
     assert requests[0].headers["Authorization"] == "Bearer unit-test-proxy-key"
     assert usage.recent_attempts()[0]["total_tokens"] == 5
 
+    usage.close()
+    approvals.close()
+
+
+@pytest.mark.asyncio
+async def test_environment_to_mock_ollama_runtime_without_cloud_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("MODEL_BACKEND", "ollama")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token-not-a-real-credential")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "123456789")
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma3:1b")
+    monkeypatch.setenv(
+        "AUTO_FREE_AGENT_STATE_DB", str(tmp_path / "state" / "usage.sqlite3")
+    )
+    monkeypatch.delenv("LITELLM_PROXY_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_RESOURCES", raising=False)
+    settings = Settings.from_env()
+    approvals = ApprovalLedger(":memory:")
+    usage = UsageStore(":memory:")
+    requests = []
+
+    async def respond(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "local mocked answer"}}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+            },
+        )
+
+    resource = settings.resources[0]
+    router = DataRouter(
+        approvals,
+        {
+            resource.source_id: ProviderPolicy(
+                provider_id=resource.source_id,
+                domain="",
+                training_policy=resource.training_policy,
+                verified=resource.policy_verified,
+                pricing_status=resource.pricing_status,
+                pricing_verified=resource.pricing_verified,
+                policy_reviewer=resource.policy_reviewer,
+                policy_evidence=resource.policy_evidence,
+                local=resource.local,
+            )
+        },
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(respond)
+    ) as http_client:
+        proxy = LiteLLMProxyClient(settings, http_client)
+        pool = ResourcePool(
+            settings.resources,
+            proxy,
+            usage,
+            failure_threshold=settings.failure_threshold,
+            circuit_cooldown_seconds=settings.circuit_cooldown_seconds,
+            data_router=router,
+        )
+        answer = await pool.complete("local only", requester="123456789")
+
+    assert answer == "local mocked answer"
+    assert len(requests) == 1
+    assert requests[0].url == "http://127.0.0.1:11434/v1/chat/completions"
+    assert "authorization" not in requests[0].headers
+    assert usage.recent_attempts()[0]["total_tokens"] == 5
     usage.close()
     approvals.close()

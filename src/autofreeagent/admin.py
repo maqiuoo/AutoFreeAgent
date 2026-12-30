@@ -28,6 +28,10 @@ from autofreeagent.skills import SkillLibrary
 from autofreeagent.usage_store import UsageStore
 from autofreeagent.vault import PersonalVault, VaultError
 from autofreeagent.preflight import run_preflight
+from autofreeagent.provider_discovery import (
+    DiscoveryError,
+    discover_zero_price_candidates,
+)
 
 
 def main() -> None:
@@ -47,6 +51,27 @@ def main() -> None:
                 check_docker=args.check_docker,
             )
         )
+    if args.command == "discover-free":
+        try:
+            candidates = asyncio.run(discover_zero_price_candidates())
+        except DiscoveryError as exc:
+            print(f"Discovery unavailable: {exc}", file=sys.stderr)
+            raise SystemExit(2) from None
+        if not candidates:
+            print("No zero-listed-price models were found in the official directory.")
+        else:
+            print("Official public directory results; review required; no models are enabled:")
+            for candidate in candidates:
+                print(
+                    f"- {candidate.model_id} | {candidate.name} | "
+                    f"{candidate.directory_price} | account/key may be required | "
+                    "data policy unverified | not routable"
+                )
+        print(
+            "Discovery fetched public metadata only. It did not send prompts, register "
+            "accounts, obtain keys, or verify current price, quota, region, or data policy."
+        )
+        raise SystemExit(0)
     database_path = os.getenv(
         "AUTO_FREE_AGENT_STATE_DB", "data/resource_usage.sqlite3"
     )
@@ -73,6 +98,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     import_candidates.add_argument("json_file")
     commands.add_parser("candidate-list", help="list local API candidates and policy status")
+    commands.add_parser(
+        "discover-free",
+        help="list zero-listed-price candidates from the official public directory (read-only)",
+    )
     candidate_approve = commands.add_parser(
         "candidate-approve", help="approve a reviewed API candidate for manual setup"
     )

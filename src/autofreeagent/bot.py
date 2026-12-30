@@ -76,7 +76,7 @@ async def answer_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     except ModelServiceError:
         logger.warning("Model request failed; check provider configuration and availability")
-        await message.reply_text("The AI service is temporarily unavailable. Please try again.")
+        await message.reply_text(_model_unavailable_message(context))
         return
     await message.reply_text(answer)
 
@@ -110,7 +110,9 @@ async def ask_sensitive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             user_text,
             Classification.L2_SENSITIVE,
         )
-    except (ModelServiceError, PermissionError):
+    except ModelServiceError:
+        await message.reply_text(_model_unavailable_message(context))
+    except PermissionError:
         await message.reply_text("No eligible model resource is available for this request.")
     else:
         await message.reply_text(answer)
@@ -147,7 +149,9 @@ async def ask_internal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             user_text,
             classification,
         )
-    except (ModelServiceError, PermissionError):
+    except ModelServiceError:
+        await message.reply_text(_model_unavailable_message(context))
+    except PermissionError:
         await message.reply_text("No eligible model resource is available for this request.")
     else:
         await message.reply_text(answer)
@@ -491,6 +495,16 @@ async def weekly_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 def _model_client(context: ContextTypes.DEFAULT_TYPE) -> ResourcePool:
     return context.application.bot_data["model_client"]
+
+
+def _model_unavailable_message(context: ContextTypes.DEFAULT_TYPE) -> str:
+    settings = context.application.bot_data.get("settings")
+    if getattr(settings, "model_backend", "litellm") == "ollama":
+        return (
+            "Local Ollama is unavailable or the model is not installed. Start Ollama, "
+            "run `ollama pull <OLLAMA_MODEL>`, then rerun `preflight`."
+        )
+    return "The AI service is temporarily unavailable. Please try again."
 
 
 async def _queue_model_request(

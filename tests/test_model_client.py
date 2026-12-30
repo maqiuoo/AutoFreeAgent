@@ -5,7 +5,7 @@ from autofreeagent.config import Settings
 from autofreeagent.model_client import LiteLLMProxyClient, ModelServiceError
 
 
-def settings():
+def settings(*, model_backend="litellm", ollama_base_url="http://127.0.0.1:11434/v1"):
     return Settings(
         telegram_bot_token="test-telegram-token",
         allowed_user_ids=frozenset({12345}),
@@ -15,6 +15,8 @@ def settings():
         failure_threshold=2,
         circuit_cooldown_seconds=60,
         usage_db_path=":memory:",
+        model_backend=model_backend,
+        ollama_base_url=ollama_base_url,
     )
 
 
@@ -78,3 +80,28 @@ async def test_provider_error_does_not_expose_provider_response():
     assert error.value.status_code == 429
     assert error.value.error_category == "rate_limit"
     assert error.value.quota_headers["retry-after"] == "30"
+
+
+@pytest.mark.asyncio
+async def test_ollama_sends_local_request_without_proxy_key():
+    settings_obj = settings(model_backend="ollama")
+    requests = []
+
+    async def respond(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "local response"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
+        result = await LiteLLMProxyClient(settings_obj, http_client).complete(
+            "gemma3:1b", "local prompt"
+        )
+
+    assert result.content == "local response"
+    assert requests[0].url == "http://127.0.0.1:11434/v1/chat/completions"
+    assert "authorization" not in requests[0].headers

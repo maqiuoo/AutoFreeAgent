@@ -16,7 +16,7 @@ git diff --check
 
 The project currently configures no separate linter or static type checker; CI runs the existing pytest suite, bytecode compilation, and CLI smoke check on both operating systems. Do not claim linter/type-check results unless such tooling is added and run.
 
-Tests must use mocks or temporary local resources. `tests/test_runtime_smoke.py` exercises environment parsing, policy routing, the OpenAI-compatible client, and usage persistence through an in-process mock transport. Do not call Telegram, LiteLLM/provider URLs, candidate URLs or any other real service from the test suite.
+Tests must use mocks or temporary local resources. `tests/test_runtime_smoke.py` exercises local Ollama and optional Proxy model routing through in-process mock transports; discovery tests mock the fixed directory endpoint. Do not call Telegram, Ollama, LiteLLM/provider URLs, candidate URLs or any other real service from the test suite.
 
 ## Change expectations
 
@@ -24,6 +24,8 @@ Tests must use mocks or temporary local resources. `tests/test_runtime_smoke.py`
 - Do not add a capability just because a model can describe it. Any action must have an explicit validated schema and a bounded adapter.
 - Preserve fail-closed behavior: unknown data policy, missing approval, missing Docker, invalid paths, timeout, malformed input or unavailable adapters must return a visible error, never a weaker fallback.
 - New provider declarations need a named source, exact declared domain, HTTPS policy URLs, explicit training-policy verification and pricing status. These flags are operator attestations, not inferred facts.
+- Ollama is the no-cloud-key default. Keep its endpoint loopback-only; do not make silent fallback from a missing local model to a discovered cloud candidate.
+- Public model-directory listings are untrusted metadata. Free price fields do not verify quota, region, account/key requirements, terms, retention or training policy; discovery must never make a candidate routable.
 - A policy-reviewed model resource or API candidate must include a reviewer, the fixed `no_training_and_retention` evidence flag, and terms/privacy review timestamps no more than one year old. Candidate setup always requires a requester-bound, one-use approval; never fetch URLs during import or policy review.
 - Never send L2 or credential values to logs, telemetry, tests, skills, approval summaries or model context. L2 needs fresh per-request approval; L3 is adapter-only and requires per-use approval.
 - Store L3 values only through Windows current-user DPAPI or Linux Secret Service (`secret-tool`). A missing Linux keyring or unsupported host must raise an explicit error; do not add a plaintext or Fernet fallback for credentials. Any new placeholder resolver must keep secret values in-memory for a single controlled call and redact return values/errors.

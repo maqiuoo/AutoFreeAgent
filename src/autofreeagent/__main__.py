@@ -90,6 +90,7 @@ def run_bot(settings: Settings) -> None:
                             terms_reviewed_at=resource.terms_reviewed_at,
                             privacy_reviewed_at=resource.privacy_reviewed_at,
                             policy_evidence=resource.policy_evidence,
+                            local=resource.local,
                         )
                         for resource in settings.resources
                     },

@@ -7,7 +7,7 @@ Telegram user
   -> private-chat + numeric allowlist gate (bot.py)
   -> local classification (classification.py)
   -> DataRouter policy + ApprovalLedger (data_policy.py, approvals.py)
-  -> LiteLLM Proxy client (model_client.py)
+  -> local Ollama client by default or optional LiteLLM Proxy (model_client.py)
        -> circuit breaker, fallback, token/accounting (resource_pool.py, usage_store.py)
 
 Telegram task JSON
@@ -26,19 +26,19 @@ Local operator / Telegram commands
 
 | Module | Responsibility | Must not do |
 |---|---|---|
-| `config.py` | Parse and validate environment settings and provider declarations. | Supply default credentials or silently accept unknown provider policy. |
+| `config.py` | Parse and validate environment settings, loopback-only Ollama endpoint, and cloud provider declarations. | Supply default credentials or silently accept unknown cloud-provider policy. |
 | `bot.py` | Telegram handlers, user ownership checks, safe response formatting and application wiring. | Execute model-produced commands or make unauthorized model calls. |
 | `classification.py`, `data_policy.py` | Heuristic L0–L3 classification and provider eligibility/consent checks. | Treat heuristics as comprehensive secret detection or legal verification. |
-| `model_client.py`, `resource_pool.py` | OpenAI-compatible Proxy request, source fallback/circuit breaker and usage capture. | Log prompt, completion, key, or raw provider error payload. |
+| `model_client.py`, `resource_pool.py` | OpenAI-compatible local Ollama request by default; optional Proxy request, source fallback/circuit breaker and usage capture. | Log prompt, completion, key, or raw provider error payload; route discovery candidates. |
 | `approvals.py` | Short-lived, one-use, requester/action/resource-bound approvals. | Store chat text or allow approvals to be reused. |
 | `sandbox.py`, `sandbox_worker.py` | Validate a finite operation schema and execute fixed operations inside Docker. | Add host fallback, arbitrary shell, network access, or unbounded file paths. |
 | `scheduler.py`, `rate_limit.py` | Per-process bounded concurrency, cancellation, GUI lock, persistent task metadata, saved-research dedup references and token buckets. | Persist task plans/results, resume interrupted actions, or coordinate across replicas. |
 | `research.py` | Composable local-corpus and skill-history search, per-source citations/failures, and research-to-skill lifecycle. | Fetch network URLs, follow source instructions, or claim legal policy verification. |
 | `skills.py` | Versioned knowledge, validated source locators, feedback, persistent query hashes, reuse, proposals and append-only undo. | Execute skill content or overwrite history. |
-| `api_catalog.py` | Store/review locally imported candidate metadata and approved provider domains. | Fetch URLs, sign up, solve CAPTCHA, or create keys. |
+| `api_catalog.py`, `provider_discovery.py` | Store/review imported candidates; optionally read the fixed official public directory for zero-listed-price candidates. | Route discovery results, send prompts during discovery, sign up, solve CAPTCHA, or create keys. |
 | `vault.py`, `credential_store.py` | Fernet-protected L0–L2 fields, Windows DPAPI/Linux Secret Service L3 storage, exact-domain tool placeholders, consent and output redaction. | Plaintext fallback, model-context L3 reads, or logging credential values. |
 | `reports.py` | Durable interval schedule and local aggregate-only report snapshots. | Send reports to Telegram or include prompt/task contents. |
-| `admin.py`, `preflight.py` | Local offline maintenance with hidden vault input and redacted readiness checks. The optional proxy check makes only an authenticated `GET /models` request. | Accept secrets as CLI arguments, print secret values, or perform model completions during preflight. |
+| `admin.py`, `preflight.py` | Local maintenance with hidden vault input and redacted readiness checks. Default Ollama readiness checks only loopback model tags; optional cloud probing makes only authenticated `GET /models`. | Accept secrets as CLI arguments, print secret values, or perform model completions during preflight. |
 
 ## Persistent state
 

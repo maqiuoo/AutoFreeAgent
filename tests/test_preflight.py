@@ -9,11 +9,12 @@ import pytest
 
 from autofreeagent.config import Settings
 from autofreeagent import admin
-from autofreeagent.preflight import probe_proxy_models, run_preflight
+from autofreeagent.preflight import probe_ollama, probe_proxy_models, run_preflight
 
 
 def configure_valid_env(monkeypatch, tmp_path):
     reviewed = datetime.now(UTC).isoformat()
+    monkeypatch.setenv("MODEL_BACKEND", "litellm")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token-not-a-real-credential")
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "123456789")
     monkeypatch.setenv("LITELLM_PROXY_URL", "http://127.0.0.1:4000/v1")
@@ -61,6 +62,63 @@ def test_preflight_validates_config_without_printing_secrets(monkeypatch, tmp_pa
     assert "unit-test-proxy-key" not in rendered
     assert (tmp_path / "state").is_dir()
     assert (tmp_path / "tasks").is_dir()
+
+
+@pytest.mark.asyncio
+async def test_ollama_preflight_needs_no_cloud_key_and_detects_model(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("MODEL_BACKEND", "ollama")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "local-test-token")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "123456789")
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma3:1b")
+    monkeypatch.delenv("LITELLM_PROXY_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_RESOURCES", raising=False)
+    monkeypatch.setenv("AUTO_FREE_AGENT_STATE_DB", str(tmp_path / "state.sqlite3"))
+    monkeypatch.setenv("AUTO_FREE_AGENT_TASK_ROOT", str(tmp_path / "tasks"))
+    settings = Settings.from_env()
+    seen = []
+
+    async def installed_model(request):
+        seen.append(request)
+        return httpx.Response(200, json={"models": [{"name": "gemma3:1b"}]})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(installed_model)
+    ) as client:
+        ok, message = await probe_ollama(settings, client=client)
+    assert ok
+    assert "installed" in message
+    assert str(seen[0].url) == "http://127.0.0.1:11434/api/tags"
+    assert "authorization" not in seen[0].headers
+
+    async def unavailable(_request):
+        raise httpx.ConnectError("mock offline")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(unavailable)
+    ) as client:
+        ok, message = await probe_ollama(settings, client=client)
+    assert not ok
+    assert "start Ollama" in message
+
+
+@pytest.mark.asyncio
+async def test_ollama_preflight_blocks_when_model_is_not_pulled(monkeypatch):
+    monkeypatch.setenv("MODEL_BACKEND", "ollama")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "local-test-token")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_USER_IDS", "123456789")
+    settings = Settings.from_env()
+
+    async def other_model(_request):
+        return httpx.Response(200, json={"models": [{"name": "other:latest"}]})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(other_model)
+    ) as client:
+        ok, message = await probe_ollama(settings, client=client)
+    assert not ok
+    assert "ollama pull" in message
 
 
 def test_admin_preflight_loads_explicit_protected_env_file(

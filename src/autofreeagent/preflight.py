@@ -74,10 +74,21 @@ def run_preflight(
             ),
         ),
         _configured_secret_check("Telegram token", settings.telegram_bot_token),
-        _configured_secret_check("Proxy API key", settings.litellm_proxy_api_key),
         _writable_path_check("State database", settings.usage_db_path),
         _writable_path_check("Task workspace", settings.task_workspace_root),
     ]
+    if settings.model_backend == "litellm":
+        checks.append(
+            _configured_secret_check("Proxy API key", settings.litellm_proxy_api_key)
+        )
+    else:
+        checks.append(
+            Check(
+                "Model backend",
+                "PASS",
+                "local Ollama selected; no cloud Proxy/API key is configured",
+            )
+        )
 
     eligible = [
         resource
@@ -101,7 +112,15 @@ def run_preflight(
             )
         )
 
-    if any(
+    if settings.model_backend == "ollama":
+        checks.append(
+            Check(
+                "Model pricing",
+                "INFO",
+                "local inference has no cloud model API usage charge; hardware and electricity may cost",
+            )
+        )
+    elif any(
         not resource.pricing_verified or resource.pricing_status != "verified_free"
         for resource in eligible
     ):
@@ -117,7 +136,10 @@ def run_preflight(
             Check("Model pricing", "PASS", "eligible resources are attested as verified free")
         )
 
-    if probe_proxy:
+    if settings.model_backend == "ollama":
+        ollama_ok, detail = asyncio.run(probe_ollama(settings))
+        checks.append(Check("Local Ollama", "PASS" if ollama_ok else "BLOCKED", detail))
+    elif probe_proxy:
         proxy_ok, detail = asyncio.run(probe_proxy_models(settings))
         checks.append(Check("LiteLLM Proxy", "PASS" if proxy_ok else "BLOCKED", detail))
     else:
@@ -249,7 +271,49 @@ def _resource_policy(resource: ModelResource) -> ProviderPolicy:
         terms_reviewed_at=resource.terms_reviewed_at,
         privacy_reviewed_at=resource.privacy_reviewed_at,
         policy_evidence=resource.policy_evidence,
+        local=resource.local,
     )
+
+
+async def probe_ollama(
+    settings: Settings,
+    client: httpx.AsyncClient | None = None,
+) -> tuple[bool, str]:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(settings.ollama_base_url)
+    endpoint = f"http://{parts.netloc}/api/tags"
+    try:
+        if client is None:
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as http_client:
+                response = await http_client.get(endpoint)
+        else:
+            response = await client.get(endpoint, follow_redirects=False)
+    except httpx.HTTPError:
+        return (
+            False,
+            "Ollama is not responding on loopback; install/start Ollama and pull the configured model",
+        )
+    if response.status_code != 200:
+        return False, f"Ollama returned HTTP {response.status_code}; response body withheld"
+    try:
+        payload = response.json()
+    except ValueError:
+        return False, "Ollama returned invalid model-list JSON; response body withheld"
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return False, "Ollama model-list response had an unsupported shape"
+    installed = {
+        item.get("name")
+        for item in models
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    if settings.resources[0].model_alias not in installed:
+        return (
+            False,
+            "configured local model is not installed; run `ollama pull <OLLAMA_MODEL>`",
+        )
+    return True, "local Ollama responds and the configured model is installed"
 
 
 def _configured_secret_check(name: str, value: str) -> Check:

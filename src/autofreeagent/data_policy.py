@@ -31,9 +31,12 @@ class ProviderPolicy:
     terms_reviewed_at: str | None = None
     privacy_reviewed_at: str | None = None
     policy_evidence: str | None = None
+    local: bool = False
 
     @property
     def eligible(self) -> bool:
+        if self.local:
+            return self.training_policy == "no_training"
         if not self.verified or self.training_policy != "no_training":
             return False
         return (

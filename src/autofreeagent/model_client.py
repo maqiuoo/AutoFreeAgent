@@ -62,13 +62,24 @@ class LiteLLMProxyClient:
         self._http_client = http_client
 
     async def complete(self, model_alias: str, user_text: str) -> ModelResponse:
-        endpoint = f"{self._settings.litellm_proxy_url}/chat/completions"
+        local_ollama = self._settings.model_backend == "ollama"
+        base_url = (
+            self._settings.ollama_base_url
+            if local_ollama
+            else self._settings.litellm_proxy_url
+        )
+        endpoint = f"{base_url}/chat/completions"
+        headers = (
+            {}
+            if local_ollama
+            else {
+                "Authorization": f"Bearer {self._settings.litellm_proxy_api_key}"
+            }
+        )
         try:
             response = await self._http_client.post(
                 endpoint,
-                headers={
-                    "Authorization": f"Bearer {self._settings.litellm_proxy_api_key}"
-                },
+                headers=headers,
                 json={
                     "model": model_alias,
                     "messages": [{"role": "user", "content": user_text}],
@@ -77,13 +88,22 @@ class LiteLLMProxyClient:
             )
         except httpx.HTTPError:
             raise ModelServiceError(
-                "The LiteLLM Proxy request failed", error_category="transport_error"
+                (
+                    "Local Ollama is unavailable; start Ollama and pull the configured model"
+                    if local_ollama
+                    else "The LiteLLM Proxy request failed"
+                ),
+                error_category="transport_error",
             ) from None
 
         quota_headers = _quota_headers(response.headers)
         if response.status_code >= 400:
             raise ModelServiceError(
-                "The LiteLLM Proxy returned an error",
+                (
+                    f"Local Ollama returned HTTP {response.status_code}"
+                    if local_ollama
+                    else "The LiteLLM Proxy returned an error"
+                ),
                 status_code=response.status_code,
                 error_category="rate_limit" if response.status_code == 429 else "http_error",
                 quota_headers=quota_headers,
@@ -93,7 +113,11 @@ class LiteLLMProxyClient:
             payload: Any = response.json()
         except ValueError:
             raise ModelServiceError(
-                "The LiteLLM Proxy returned an unsupported response",
+                (
+                    "Local Ollama returned an unsupported response"
+                    if local_ollama
+                    else "The LiteLLM Proxy returned an unsupported response"
+                ),
                 status_code=response.status_code,
                 error_category="invalid_response",
                 quota_headers=quota_headers,
@@ -103,14 +127,22 @@ class LiteLLMProxyClient:
             content = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):
             raise ModelServiceError(
-                "The LiteLLM Proxy returned an unsupported response",
+                (
+                    "Local Ollama returned an unsupported response"
+                    if local_ollama
+                    else "The LiteLLM Proxy returned an unsupported response"
+                ),
                 status_code=response.status_code,
                 error_category="invalid_response",
                 quota_headers=quota_headers,
             ) from None
         if not isinstance(content, str) or not content.strip():
             raise ModelServiceError(
-                "The LiteLLM Proxy returned an empty response",
+                (
+                    "Local Ollama returned an empty response"
+                    if local_ollama
+                    else "The LiteLLM Proxy returned an empty response"
+                ),
                 status_code=response.status_code,
                 error_category="invalid_response",
                 quota_headers=quota_headers,

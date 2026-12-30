@@ -110,6 +110,12 @@ class ResourcePool:
                 )
                 return response.content
 
+        if resources and all(resource.local for resource in resources):
+            raise ModelServiceError(
+                "Local Ollama is unavailable or the configured model is not installed; "
+                "start Ollama, pull the configured model, and rerun preflight",
+                error_category="local_backend_unavailable",
+            )
         raise ModelServiceError(
             "All configured model resources are unavailable",
             error_category="pool_unavailable",

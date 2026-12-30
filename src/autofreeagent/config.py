@@ -29,6 +29,7 @@ class ModelResource:
     terms_reviewed_at: str | None = None
     privacy_reviewed_at: str | None = None
     policy_evidence: str | None = None
+    local: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,18 +51,57 @@ class Settings:
     token_bucket_capacity: int = 12000
     token_bucket_refill_per_second: int = 100
     report_interval_seconds: int = 604800
+    model_backend: str = "litellm"
+    ollama_base_url: str = "http://127.0.0.1:11434/v1"
 
     @classmethod
     def from_env(cls) -> Settings:
         token = _required("TELEGRAM_BOT_TOKEN")
-        proxy_api_key = _required("LITELLM_PROXY_API_KEY")
         raw_ids = _required("TELEGRAM_ALLOWED_USER_IDS")
-        proxy_url = os.getenv(
-            "LITELLM_PROXY_URL", "http://127.0.0.1:4000/v1"
-        ).strip()
-        resources = _parse_resources(_required("LITELLM_RESOURCES"))
+        backend = os.getenv("MODEL_BACKEND", "ollama").strip().casefold()
+        if backend not in {"ollama", "litellm"}:
+            raise ConfigurationError("MODEL_BACKEND must be 'ollama' or 'litellm'")
+        if backend == "ollama":
+            ollama_url = os.getenv(
+                "OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"
+            ).strip()
+            _validate_loopback_url(ollama_url, "OLLAMA_BASE_URL")
+            model_name = os.getenv("OLLAMA_MODEL", "gemma3:1b").strip()
+            if (
+                not model_name
+                or any(character.isspace() for character in model_name)
+                or re.search(r"(?:^|[-:])cloud(?:$|[-:])", model_name, re.IGNORECASE)
+            ):
+                raise ConfigurationError(
+                    "OLLAMA_MODEL must be a local model name without whitespace or a cloud tag"
+                )
+            proxy_api_key = ""
+            proxy_url = ""
+            resources = (
+                ModelResource(
+                    source_id="ollama-local",
+                    model_alias=model_name,
+                    training_policy="no_training",
+                    policy_verified=True,
+                    pricing_status="verified_free",
+                    pricing_verified=True,
+                    policy_reviewer="local-runtime",
+                    policy_evidence="local_only",
+                    local=True,
+                ),
+            )
+        else:
+            proxy_api_key = _required("LITELLM_PROXY_API_KEY")
+            proxy_url = os.getenv(
+                "LITELLM_PROXY_URL", "http://127.0.0.1:4000/v1"
+            ).strip()
+            resources = _parse_resources(_required("LITELLM_RESOURCES"))
+            ollama_url = os.getenv(
+                "OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1"
+            ).strip()
         allowed_ids = _parse_user_ids(raw_ids)
-        _validate_proxy_url(proxy_url)
+        if backend == "litellm":
+            _validate_proxy_url(proxy_url)
 
         failure_threshold = _positive_int(
             "LITELLM_FAILURE_THRESHOLD", os.getenv("LITELLM_FAILURE_THRESHOLD", "2")
@@ -124,6 +164,8 @@ class Settings:
                 "AUTO_FREE_AGENT_REPORT_INTERVAL_SECONDS",
                 os.getenv("AUTO_FREE_AGENT_REPORT_INTERVAL_SECONDS", "604800"),
             ),
+            model_backend=backend,
+            ollama_base_url=ollama_url.rstrip("/"),
         )
 
 
@@ -267,6 +309,27 @@ def _validate_proxy_url(value: str) -> None:
     if parts.scheme == "http" and parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ConfigurationError(
             "LITELLM_PROXY_URL must use HTTPS except for a loopback development address"
+        )
+
+
+def _validate_loopback_url(value: str, setting_name: str) -> None:
+    parts = urlsplit(value)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if (
+        parts.scheme != "http"
+        or parts.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or port == -1
+        or (port is not None and not 1 <= port <= 65535)
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+    ):
+        raise ConfigurationError(
+            f"{setting_name} must be a loopback HTTP URL without credentials, query, or fragment"
         )
 
 
