@@ -1,0 +1,17 @@
+{
+  "provider_id": "groq",
+  "provider_domain": "groq.com",
+  "account_tier": "free-tier",
+  "user_attested_read_acceptance": true,
+  "attestation_date": "2026-12-31T00:31:32+09:00",
+  "zdr_status": "unknown",
+  "retention_risk": "Inputs/outputs are not stated as training or fine-tuning inputs by default; Services Agreement allows data use for service/legal/reliability/AUP purposes and may retain as needed. Your Data says inference is not retained by default, but reliability or suspected abuse may temporarily log inputs/outputs for up to 30 days. ZDR is Console-enabled and its status is unknown.",
+  "price_status": "Free-tier account is user-attested, but model prices and account quotas are unverified here. Official models page lists gpt-oss-20b at $0.17/M input and $0.36/M output as an example; verify current model pricing and billing in this account before use.",
+  "region_status": "Not verified. Region availability and account-console settings must be checked locally.",
+  "model_availability_status": "Not verified. Model availability must be checked in the user's Groq Console; model names and free-tier limits can change.",
+  "services_agreement_url": "https://console.groq.com/docs/legal/services-agreement",
+  "your_data_url": "https://console.groq.com/docs/your-data",
+  "rate_limits_url": "https://console.groq.com/docs/rate-limits",
+  "models_url": "https://console.groq.com/docs/models",
+  "note": "User-attested that they read and accept the Groq data processing policy and account is on free tier. This is local acceptance metadata, not independent legal approval, a no-retention claim, or permission for paid use."
+}

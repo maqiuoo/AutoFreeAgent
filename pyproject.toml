@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autofreeagent"
+version = "0.1.0"
+description = "A Telegram allowlist bot with LiteLLM Proxy resource routing."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "cryptography>=42,<47",
+    "httpx>=0.27,<1",
+    "python-dotenv>=1.0,<2",
+    "python-telegram-bot>=21,<23",
+]
+
+[project.scripts]
+autofreeagent-admin = "autofreeagent.admin:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "pytest-asyncio>=0.23,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

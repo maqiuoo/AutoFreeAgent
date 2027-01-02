@@ -1,0 +1,26 @@
+[Unit]
+Description=AutoFreeAgent Telegram bot
+Wants=network-online.target
+After=network-online.target autofreeagent-litellm.service
+Requires=autofreeagent-litellm.service
+
+[Service]
+Type=simple
+User=autofreeagent
+Group=autofreeagent
+WorkingDirectory=/opt/autofreeagent
+EnvironmentFile=/etc/autofreeagent/bot.env
+Environment=PYTHON_DOTENV_DISABLED=1
+ExecStart=/opt/autofreeagent/.venv/bin/python -m autofreeagent
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/autofreeagent
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

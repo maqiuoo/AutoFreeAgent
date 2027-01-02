@@ -1,0 +1,24 @@
+[Unit]
+Description=AutoFreeAgent local LiteLLM Proxy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=autofreeagent-proxy
+Group=autofreeagent-proxy
+WorkingDirectory=/opt/autofreeagent-proxy
+EnvironmentFile=/etc/autofreeagent/proxy.env
+Environment=PYTHON_DOTENV_DISABLED=1
+ExecStart=/opt/autofreeagent-proxy/bin/litellm --config /etc/autofreeagent/litellm_config.yaml --host 127.0.0.1 --port 4000
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
